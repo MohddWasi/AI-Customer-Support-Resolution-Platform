@@ -1,13 +1,7 @@
-from openai import AsyncOpenAI
-
-from app.core.config import settings
+from app.core.openai_client import openai_client
 from app.models.document_chunk import EMBEDDING_DIMENSIONS
 
 MODEL_NAME = "text-embedding-3-small"
-
-client = AsyncOpenAI(
-    api_key=settings.OPENAI_API_KEY
-)
 
 
 async def generate_embeddings(
@@ -20,7 +14,7 @@ async def generate_embeddings(
     if not text:
         return []
 
-    response = await client.embeddings.create(
+    response = await openai_client.embeddings.create(
         model=MODEL_NAME,
         dimensions=EMBEDDING_DIMENSIONS,
         input=text
