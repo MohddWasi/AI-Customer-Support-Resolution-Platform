@@ -10,6 +10,7 @@ from app.core.redis import redis_client
 from app.api.auth import router as auth_router
 from app.api.organizations import router as organizations_router
 from app.api.tickets import router as tickets_router
+from app.api.retrieval import router as retrieval_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -37,3 +38,4 @@ app.include_router(health_router)
 app.include_router(auth_router)
 app.include_router(organizations_router)
 app.include_router(tickets_router)
+app.include_router(retrieval_router)
