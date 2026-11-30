@@ -12,6 +12,8 @@ class Settings(BaseSettings):
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 20
     OPENAI_API_KEY: str
     OPENAI_CHAT_MODEL: str = "gpt-5.4-mini"
+    # Hosts admins may ingest web pages from (https only); keeps the server from fetching internal addresses
+    INGESTION_ALLOWED_HOSTS: list[str] = ["docs.gitlab.com"]
 
     model_config = SettingsConfigDict(
         env_file=".env",

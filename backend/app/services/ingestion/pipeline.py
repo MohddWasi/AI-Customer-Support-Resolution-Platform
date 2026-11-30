@@ -66,6 +66,7 @@ async def ingest_cleaned_document(
         return {
             "status": "skipped",
             "reason": "Document content has not changed",
+            "document_id": str(document.id),
             "chunks": 0,
         }
 
@@ -167,12 +168,13 @@ async def ingest_url(
     access_level: DocumentAccessLevel,
     product: str | None = None,
     version: str | None = None,
+    allowed_hosts: list[str] | None = None,
 ) -> dict:
     """
     Fetch, clean and ingest an online document.
     """
 
-    html = await fetch_page(url)
+    html = await fetch_page(url, allowed_hosts=allowed_hosts)
 
     title, content = clean_html(html)
 
