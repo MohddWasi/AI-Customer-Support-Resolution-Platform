@@ -20,6 +20,7 @@ from app.models.evaluation_run import EvaluationRun, EvaluationRunStatus
 from app.models.organization import Organization
 from app.models.organization_member import OrganizationMember, OrganizationRole
 from app.services.answering import PROMPT_VERSION, answer_question
+from app.services.retrieval import RetrievedChunk
 from app.services.ingestion.embedder import MODEL_NAME as EMBEDDING_MODEL
 from app.services.ingestion.runner import ORGANIZATION_NAME
 
@@ -33,7 +34,13 @@ EXPERIMENT = "vector"
 
 def quality_metric_keys(top_k: int) -> list[str]:
     """Summary keys stored in evaluation_runs.metrics (latency and tokens have their own columns)."""
-    return [f"retrieval_hit_rate@{top_k}", f"mrr@{top_k}", "citation_hit_rate", "answers_with_citations"]
+    return [
+        f"retrieval_hit_rate@{top_k}",
+        f"mrr@{top_k}",
+        f"ground_truth_mrr@{top_k}",
+        "citation_hit_rate",
+        "answers_with_citations",
+    ]
 
 
 def percentile(values: list[float], fraction: float) -> float | None:
@@ -47,15 +54,34 @@ def mean(values: list[float]) -> float | None:
     return sum(values) / len(values) if values else None
 
 
+def reciprocal_rank(rank: int | None) -> float:
+    return 1 / rank if rank else 0.0
+
+
+def matches(chunk: RetrievedChunk, sources: set[str]) -> bool:
+    """Sources are named by URL (web pages) or by document title (Markdown documents)."""
+    return chunk.url in sources or chunk.document_title in sources
+
+
+def first_rank(chunks: list[RetrievedChunk], sources: set[str]) -> int | None:
+    return next((index for index, chunk in enumerate(chunks, start=1) if matches(chunk, sources)), None)
+
+
 async def evaluate_case(db, membership: OrganizationMember, case: dict, top_k: int) -> dict:
-    expected = set(case["ground_truth_sources"])
+    # ground_truth_sources: public knowledge, valid for every role.
+    # supporting_sources: internal knowledge (policies, historical tickets), only valid for staff roles.
+    ground_truth = set(case["ground_truth_sources"])
+    expected = set(ground_truth)
+    if membership.role != OrganizationRole.CUSTOMER:
+        expected |= set(case.get("supporting_sources", []))
+
     started = time.perf_counter()
     result = await answer_question(db, membership, case["question"], top_k=top_k)
     total_ms = (time.perf_counter() - started) * 1000
 
-    source_urls = [chunk.url for chunk in result.sources]
-    cited_urls = {citation.chunk.url for citation in result.citations}
-    rank = next((index for index, url in enumerate(source_urls, start=1) if url in expected), None)
+    rank = first_rank(result.sources, expected)
+    ground_truth_rank = first_rank(result.sources, ground_truth)
+    cited = [citation.chunk for citation in result.citations]
 
     return {
         "id": case["id"],
@@ -77,10 +103,13 @@ async def evaluate_case(db, membership: OrganizationMember, case: dict, top_k: i
             }
             for chunk in result.sources
         ],
-        # Retrieval/citation metrics only apply to cases with expected sources
+        # Retrieval/citation metrics only apply to cases with expected sources for this role
         "expected_source_rank": rank if expected else None,
         "retrieval_hit": (rank is not None) if expected else None,
-        "citation_hit": bool(cited_urls & expected) if expected else None,
+        "citation_hit": any(matches(chunk, expected) for chunk in cited) if expected else None,
+        # Rank of the public ground truth alone, e.g. to see whether official docs are outranked
+        "has_ground_truth": bool(ground_truth),
+        "ground_truth_rank": ground_truth_rank,
         "has_citations": bool(result.citations),
         "prompt_tokens": result.prompt_tokens,
         "completion_tokens": result.completion_tokens,
@@ -92,10 +121,12 @@ async def evaluate_case(db, membership: OrganizationMember, case: dict, top_k: i
 
 def summarize(cases: list[dict], failures: list[dict], top_k: int) -> dict:
     graded = [case for case in cases if case["retrieval_hit"] is not None]
+    with_ground_truth = [case for case in cases if case["has_ground_truth"]]
     latencies = [case["total_ms"] for case in cases]
     return {
         f"retrieval_hit_rate@{top_k}": mean([float(case["retrieval_hit"]) for case in graded]),
-        f"mrr@{top_k}": mean([1 / case["expected_source_rank"] if case["expected_source_rank"] else 0.0 for case in graded]),
+        f"mrr@{top_k}": mean([reciprocal_rank(case["expected_source_rank"]) for case in graded]),
+        f"ground_truth_mrr@{top_k}": mean([reciprocal_rank(case["ground_truth_rank"]) for case in with_ground_truth]),
         "citation_hit_rate": mean([float(case["citation_hit"]) for case in graded]),
         "answers_with_citations": mean([float(case["has_citations"]) for case in cases]),
         "graded_cases": len(graded),
