@@ -50,6 +50,10 @@ GITLAB_DOCUMENTS = [
         "url": "https://docs.gitlab.com/user/project/settings/",
         "source_type": DocumentSourceType.PRODUCT_DOCS,
     },
+    {
+        "url": "https://docs.gitlab.com/user/public_access/",
+        "source_type": DocumentSourceType.PRODUCT_DOCS,
+    },
 ]
 
 
