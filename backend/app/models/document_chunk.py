@@ -1,7 +1,8 @@
 import uuid
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import Enum, ForeignKey, Index, Integer, String, Text, UniqueConstraint, Uuid
+from sqlalchemy import Computed, Enum, ForeignKey, Index, Integer, String, Text, UniqueConstraint, Uuid
+from sqlalchemy.dialects.postgresql import TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, TimestampMixin
@@ -30,6 +31,11 @@ class DocumentChunk(Base, TimestampMixin):
             postgresql_with={"m": 16, "ef_construction": 64},
             postgresql_ops={"embedding": "vector_cosine_ops"},
         ),
+        Index(
+            "ix_document_chunks_search_vector",
+            "search_vector",
+            postgresql_using="gin"
+        )
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -113,4 +119,13 @@ class DocumentChunk(Base, TimestampMixin):
     version: Mapped[str | None] = mapped_column(
         String(50),
         nullable=True,
+    )
+
+    search_vector : Mapped[str] = mapped_column(
+        TSVECTOR,
+        Computed(
+            "to_tsvector('simple', content)",
+            persisted=True,
+        ),
+        nullable=False,
     )

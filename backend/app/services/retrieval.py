@@ -1,7 +1,7 @@
 import uuid
 from dataclasses import dataclass
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.document import Document, DocumentAccessLevel, DocumentSourceType
@@ -79,4 +79,66 @@ async def search_chunks(
             score=1 - row_distance,
         )
         for chunk, title, url, row_distance in rows
+    ]
+
+
+async def search_chunks_by_keyword(
+    db: AsyncSession,
+    membership: OrganizationMember,
+    query: str,
+    top_k: int = 5,
+    source_types: list[DocumentSourceType] | None = None,
+) -> list[RetrievedChunk]:
+    """Keyword search over the member's organization and permitted access levels."""
+
+    if not query.strip():
+        return []
+
+    search_query = func.websearch_to_tsquery("simple", query)
+
+    rank = func.ts_rank_cd(
+        DocumentChunk.search_vector,
+        search_query,
+    )
+
+    statement = (
+        select(
+            DocumentChunk,
+            Document.title,
+            Document.url,
+            rank.label("rank"),
+        )
+        .join(Document, Document.id == DocumentChunk.document_id)
+        .where(
+            DocumentChunk.organization_id == membership.organization_id,
+            DocumentChunk.access_level.in_(allowed_access_levels(membership)),
+            DocumentChunk.search_vector.op("@@")(search_query),
+        )
+        .order_by(rank.desc())
+        .limit(top_k)
+    )
+
+    if source_types:
+        statement = statement.where(
+            DocumentChunk.source_type.in_(source_types)
+        )
+
+    rows = (await db.execute(statement)).all()
+
+    return [
+        RetrievedChunk(
+            chunk_id=chunk.id,
+            document_id=chunk.document_id,
+            document_title=title,
+            url=url,
+            section=chunk.section,
+            chunk_index=chunk.chunk_index,
+            content=chunk.content,
+            source_type=chunk.source_type,
+            access_level=chunk.access_level,
+            product=chunk.product,
+            version=chunk.version,
+            score=float(row_rank),
+        )
+        for chunk, title, url, row_rank in rows
     ]
